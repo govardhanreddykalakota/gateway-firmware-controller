@@ -29,6 +29,7 @@ type Metrics struct {
 }
 
 func New() *Metrics {
+	// Dedicated registry keeps tests isolated from global Prometheus state.
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(
 		collectors.NewGoCollector(),

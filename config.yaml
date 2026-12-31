@@ -18,7 +18,7 @@ simulator:
 scheduler:
   tick_interval_ms: 1000
   nudge_workers: 32          # Caps concurrent outbound connection-request bursts
-  min_sample_size: 20        # Prevents early-variance false trips on failureThresholdPercent
+  min_sample_size: 100       # Absorbs early-reject latency skew (instant REJECTs arrive before 5-240s reboots finish)
   busy_backoff_sec: 15       # Cooldown before re-queuing REJECTED(BUSY) devices
 
 timeouts:

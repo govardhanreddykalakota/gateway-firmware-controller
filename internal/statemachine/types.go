@@ -4,7 +4,7 @@ package statemachine
 
 import "gateway-firmware-controller/internal/store"
 
-// Device inform event types emitted by the gateway simulator.
+// Device inform event types emitted by gateways.
 const (
 	EventBoot              = "BOOT"
 	EventConnectionRequest = "CONNECTION_REQUEST"
@@ -51,7 +51,7 @@ type InformResponse struct {
 	Commands []Command `json:"commands"`
 }
 
-// InformResult carries the wire commands plus transition metadata for metrics/logging.
+// InformResult separates wire commands from internal transition flags used by metrics.
 type InformResult struct {
 	Commands             []Command
 	CampaignID           string
@@ -68,7 +68,7 @@ type CommandResponseRequest struct {
 	Reason     string `json:"reason,omitempty"`
 }
 
-// CommandResponseResult carries transition metadata for metrics/logging.
+// CommandResponseResult carries transition flags for duplicate/retry metrics.
 type CommandResponseResult struct {
 	CampaignID    string
 	PreviousState store.DeviceState

@@ -89,6 +89,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// handleDeviceInform processes gateway session callbacks and returns any pending DOWNLOAD.
 func (s *Server) handleDeviceInform(w http.ResponseWriter, r *http.Request) {
 	deviceID := r.PathValue("deviceId")
 	var req statemachine.InformRequest
@@ -127,6 +128,7 @@ func (s *Server) handleDeviceInform(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, statemachine.InformResponse{Commands: res.Commands})
 }
 
+// handleCommandResponse records ACCEPTED/REJECTED acknowledgements correlated by commandKey.
 func (s *Server) handleCommandResponse(w http.ResponseWriter, r *http.Request) {
 	deviceID := r.PathValue("deviceId")
 	var req statemachine.CommandResponseRequest
@@ -192,6 +194,7 @@ type campaignProgressResponse struct {
 	UpdatedAt               time.Time                 `json:"updatedAt"`
 }
 
+// handleCreateCampaign snapshots matching devices from the simulator once and seeds the campaign.
 func (s *Server) handleCreateCampaign(w http.ResponseWriter, r *http.Request) {
 	var req createCampaignRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -291,6 +294,7 @@ func (s *Server) handleGetCampaign(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, buildProgressResponse(campaign, stats))
 }
 
+// handlePauseCampaign stops new dispatches while letting in-flight upgrades finish.
 func (s *Server) handlePauseCampaign(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	campaign, err := s.store.GetCampaign(r.Context(), id)
@@ -320,6 +324,7 @@ func (s *Server) handlePauseCampaign(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "status": store.CampaignPaused})
 }
 
+// handleResumeCampaign restarts a PAUSED or operator-cleared HALTED campaign.
 func (s *Server) handleResumeCampaign(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	campaign, err := s.store.GetCampaign(r.Context(), id)
@@ -380,6 +385,7 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
+// Cap request bodies at 1 MiB to guard against malformed/oversized payloads.
 func decodeJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
 	return dec.Decode(dst)

@@ -78,8 +78,8 @@ func (s *Scheduler) Run(ctx context.Context) {
 func (s *Scheduler) Tick(ctx context.Context) error {
 	now := s.now()
 
-	// 1. Sweep expired deadlines across all campaigns (including PAUSED/HALTED
-	// so already in-flight devices still resolve cleanly).
+	// Sweep expired deadlines across all campaigns (including PAUSED/HALTED)
+	// so already in-flight devices still resolve cleanly.
 	sweepRes, err := s.store.SweepExpiredDeadlines(ctx, now, s.cfg)
 	if err != nil {
 		return fmt.Errorf("sweep expired deadlines: %w", err)
@@ -88,7 +88,7 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 		s.observer.OnSweep(sweepRes)
 	}
 
-	// 2. Refresh stats for all non-completed campaigns and drive RUNNING ones.
+	// Refresh gauges for all non-completed campaigns; only RUNNING ones dispatch new work.
 	campaigns, err := s.store.ListCampaignsByStatus(ctx, store.CampaignRunning, store.CampaignPaused, store.CampaignHalted)
 	if err != nil {
 		return fmt.Errorf("list active campaigns: %w", err)
@@ -108,7 +108,7 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 			continue
 		}
 
-		// 3. Completion check: all target devices reached a terminal state.
+		// Mark campaign completed once every target device reaches a terminal state.
 		if stats.Total == stats.Terminal {
 			if err := s.store.UpdateCampaignStatus(ctx, c.ID, store.CampaignCompleted, ""); err != nil {
 				s.logger.Error("failed to mark campaign completed", "campaign_id", c.ID, "err", err)
@@ -125,7 +125,7 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 			continue
 		}
 
-		// 4. Circuit breaker: halt if failure rate exceeds threshold after minSampleSize.
+		// Trip circuit breaker if terminal failure rate breaches threshold after minSampleSize.
 		if stats.Terminal >= s.cfg.Scheduler.MinSampleSize && stats.FailureRate > c.FailureThresholdPercent {
 			reason := fmt.Sprintf(
 				"failure rate %.2f%% exceeded threshold %.2f%% (sample=%d)",
@@ -142,7 +142,7 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 			continue
 		}
 
-		// 5. Dispatch PENDING devices up to maxConcurrent.
+		// Fill spare concurrency slots with eligible PENDING devices.
 		if stats.Counts[store.StatePending] > 0 && stats.InFlight < c.MaxConcurrent {
 			deadline := now.Add(s.cfg.NotifiedTimeout())
 			claimed, err := s.store.ClaimPendingDevices(ctx, c.ID, c.MaxConcurrent, now, deadline)

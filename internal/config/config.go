@@ -78,7 +78,7 @@ func Default() Config {
 		Scheduler: SchedulerConfig{
 			TickIntervalMs: 1000,
 			NudgeWorkers:   32,
-			MinSampleSize:  20,
+			MinSampleSize:  100,
 			BusyBackoffSec: 15,
 		},
 		Timeouts: TimeoutsConfig{
