@@ -15,6 +15,3 @@ data/
 .vscode/
 __pycache__/
 *.pyc
-
-# Personal interview study notes (local only)
-INTERVIEW_NOTES.md
