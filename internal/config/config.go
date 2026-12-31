@@ -1,3 +1,5 @@
+// Package config loads runtime tuning parameters with precedence:
+// built-in defaults < config.yaml < environment overrides.
 package config
 
 import (
@@ -54,6 +56,8 @@ type RetriesConfig struct {
 	MaxBusyRetries         int `yaml:"max_busy_retries"`
 }
 
+// Default returns baseline tuning values calibrated for the 1,000-10,000 device
+// simulator fleet; config.yaml overrides only the fields explicitly specified.
 func Default() Config {
 	return Config{
 		Server: ServerConfig{
@@ -90,6 +94,8 @@ func Default() Config {
 	}
 }
 
+// Load merges defaults, optional YAML file, and env overrides, then validates
+// all invariants so misconfiguration fails fast at startup.
 func Load(path string) (Config, error) {
 	cfg := Default()
 
@@ -103,6 +109,8 @@ func Load(path string) (Config, error) {
 		}
 	}
 
+	// Env overrides allow container and EC2 deployments to re-point storage
+	// or simulator targets without editing config.yaml.
 	if v := os.Getenv("SERVER_ADDR"); v != "" {
 		cfg.Server.Addr = v
 	}
@@ -119,6 +127,7 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
+// Validate enforces positive timeouts/intervals and non-negative retry budgets.
 func (c Config) Validate() error {
 	if c.Server.Addr == "" {
 		return fmt.Errorf("server.addr is required")

@@ -20,6 +20,8 @@ type Store struct {
 	db *sql.DB
 }
 
+// Open initializes SQLite with WAL mode, runs idempotent schema migrations,
+// and returns a concurrency-safe Store.
 func Open(ctx context.Context, path string, busyTimeoutMs int) (*Store, error) {
 	if path != ":memory:" {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -37,6 +39,8 @@ func Open(ctx context.Context, path string, busyTimeoutMs int) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
+	// WAL + synchronous=NORMAL gives crash-safe durability without fsyncing on every
+	// write; foreign_keys enforces campaign->device integrity.
 	pragmas := []string{
 		"PRAGMA journal_mode=WAL;",
 		"PRAGMA synchronous=NORMAL;",
@@ -67,6 +71,11 @@ func (s *Store) DB() *sql.DB {
 }
 
 func (s *Store) migrate(ctx context.Context) error {
+	// Indexes match the four hot access patterns:
+	// - command_key (partial unique): O(1) correlation on command-response / TRANSFER_COMPLETE
+	// - device_id: lookup active campaign on incoming device inform
+	// - (campaign_id, state): dispatch PENDING devices and aggregate stats
+	// - state_deadline (partial): periodic timeout sweeps without full-table scans
 	const schema = `
 CREATE TABLE IF NOT EXISTS campaigns (
 	id                        TEXT PRIMARY KEY,
@@ -131,6 +140,8 @@ func (s *Store) JournalMode(ctx context.Context) (string, error) {
 	return mode, nil
 }
 
+// CreateCampaign inserts the campaign and its discovered target devices atomically
+// so a crash mid-creation never leaves a half-populated campaign.
 func (s *Store) CreateCampaign(ctx context.Context, c Campaign, devices []DeviceSeed) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -251,6 +262,7 @@ func (s *Store) ListCampaignsByStatus(ctx context.Context, statuses ...CampaignS
 	return out, rows.Err()
 }
 
+// UpdateCampaignStatus records operator pause/resume actions or circuit-breaker halts.
 func (s *Store) UpdateCampaignStatus(ctx context.Context, id string, status CampaignStatus, haltReason string) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE campaigns SET status = ?, halt_reason = ?, updated_at = ? WHERE id = ?
@@ -265,6 +277,8 @@ func (s *Store) UpdateCampaignStatus(ctx context.Context, id string, status Camp
 	return nil
 }
 
+// GetCampaignStats returns counts for every DeviceState (zero-filled so API
+// responses and Prometheus gauges always emit a complete state vector).
 func (s *Store) GetCampaignStats(ctx context.Context, campaignID string) (CampaignStats, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT state, COUNT(*) FROM campaign_devices WHERE campaign_id = ? GROUP BY state
@@ -310,4 +324,60 @@ func (s *Store) GetCampaignStats(ctx context.Context, campaignID string) (Campai
 		stats.FailureRate = float64(failed) * 100.0 / float64(stats.Terminal)
 	}
 	return stats, nil
+}
+
+// GetDevice returns the full persisted state of a single device in a campaign.
+func (s *Store) GetDevice(ctx context.Context, campaignID, deviceID string) (CampaignDevice, error) {
+	var d CampaignDevice
+	var stateStr string
+	var cmdKey sql.NullString
+	var deadlineMs sql.NullInt64
+	var nextEligMs, updatedMs int64
+	var faultCode sql.NullInt64
+	var tcReceived int
+	var dlStart, dlComplete sql.NullFloat64
+
+	err := s.db.QueryRowContext(ctx, `
+		SELECT campaign_id, device_id, initial_version, current_version, state,
+		       command_key, notify_retries, download_send_retries, busy_retries,
+		       state_deadline, next_eligible_at, fault_code, last_reason,
+		       transfer_complete_received, download_start_time, download_complete_time, updated_at
+		FROM campaign_devices
+		WHERE campaign_id = ? AND device_id = ?
+	`, campaignID, deviceID).Scan(
+		&d.CampaignID, &d.DeviceID, &d.InitialVersion, &d.CurrentVersion, &stateStr,
+		&cmdKey, &d.NotifyRetries, &d.DownloadSendRetries, &d.BusyRetries,
+		&deadlineMs, &nextEligMs, &faultCode, &d.LastReason,
+		&tcReceived, &dlStart, &dlComplete, &updatedMs,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return CampaignDevice{}, ErrNotFound
+	}
+	if err != nil {
+		return CampaignDevice{}, fmt.Errorf("get device %s/%s: %w", campaignID, deviceID, err)
+	}
+	d.State = DeviceState(stateStr)
+	if cmdKey.Valid {
+		d.CommandKey = cmdKey.String
+	}
+	if deadlineMs.Valid {
+		t := time.UnixMilli(deadlineMs.Int64).UTC()
+		d.StateDeadline = &t
+	}
+	d.NextEligibleAt = time.UnixMilli(nextEligMs).UTC()
+	if faultCode.Valid {
+		v := int(faultCode.Int64)
+		d.FaultCode = &v
+	}
+	d.TransferCompleteReceived = tcReceived == 1
+	if dlStart.Valid {
+		v := dlStart.Float64
+		d.DownloadStartTime = &v
+	}
+	if dlComplete.Valid {
+		v := dlComplete.Float64
+		d.DownloadCompleteTime = &v
+	}
+	d.UpdatedAt = time.UnixMilli(updatedMs).UTC()
+	return d, nil
 }

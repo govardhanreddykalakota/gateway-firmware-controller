@@ -1,6 +1,4 @@
-# Gateway Firmware Upgrade Controller Configuration
-# Environment variables CONTROLLER_CONFIG, SERVER_ADDR, SQLITE_PATH, and SIMULATOR_URL
-# override the corresponding values below.
+# Env overrides: CONTROLLER_CONFIG, SERVER_ADDR, SQLITE_PATH, SIMULATOR_URL
 
 server:
   addr: ":8080"
@@ -9,9 +7,7 @@ server:
   shutdown_timeout_sec: 10
 
 storage:
-  # Persisted SQLite database path (mounted on a Docker volume or EBS volume).
   sqlite_path: "./data/controller.db"
-  # Wait time before returning SQLITE_BUSY under concurrent access.
   busy_timeout_ms: 5000
 
 simulator:
@@ -20,29 +16,18 @@ simulator:
   max_idle_conns: 200
 
 scheduler:
-  # Interval between dispatch, timeout-sweep, and circuit-breaker evaluation ticks.
   tick_interval_ms: 1000
-  # Max concurrent outbound connection-request HTTP calls per dispatch cycle.
-  nudge_workers: 32
-  # Minimum completed devices (SUCCEEDED + FAILED + TIMED_OUT) before evaluating failureThresholdPercent.
-  min_sample_size: 20
-  # Cooldown before re-queuing a device that rejected a DOWNLOAD with reason=BUSY.
-  busy_backoff_sec: 15
+  nudge_workers: 32          # Caps concurrent outbound connection-request bursts
+  min_sample_size: 20        # Prevents early-variance false trips on failureThresholdPercent
+  busy_backoff_sec: 15       # Cooldown before re-queuing REJECTED(BUSY) devices
 
 timeouts:
-  # Time to wait for a device inform after sending a connection-request nudge.
-  # Simulator wake delay is 0.2-3s; 20s absorbs load jitter while detecting offline devices quickly.
-  notified_sec: 20
-  # Time to wait for /command-response after returning a DOWNLOAD command in an inform response.
-  download_sent_sec: 20
-  # Time to wait for TRANSFER_COMPLETE or post-reboot BOOT/PERIODIC after ACCEPTED.
-  # Covers simulator download (max 20s) + reboot (max 240s) + 100s safety margin.
-  accepted_sec: 360
+  notified_sec: 20           # Wake delay is 0.2-3s; 20s absorbs jitter while failing offline CPEs quickly
+  download_sent_sec: 20      # Expected immediate /command-response; 20s covers transient latency
+  accepted_sec: 360          # Max download (20s) + max reboot (240s) + 100s headroom
 
 retries:
-  # Safe to retry: nudge may be dropped or device temporarily unreachable.
-  max_notify_retries: 2
-  # Safe to retry once if command-response was lost before acceptance.
+  # ACCEPTED is intentionally non-retryable: re-issuing DOWNLOAD mid-flash/reboot risks boot loops.
+  max_notify_retries: 2      # Connection requests are idempotent nudges; safe to retry
   max_download_send_retries: 1
-  # Safe to retry when device explicitly replies REJECTED with reason=BUSY.
   max_busy_retries: 3

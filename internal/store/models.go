@@ -1,7 +1,10 @@
+// Package store persists campaign and per-device state in SQLite (WAL mode)
+// so in-flight upgrades survive controller restarts without external brokers.
 package store
 
 import "time"
 
+// CampaignStatus tracks operator-controlled and circuit-breaker lifecycle states.
 type CampaignStatus string
 
 const (
@@ -11,6 +14,9 @@ const (
 	CampaignCompleted CampaignStatus = "COMPLETED"
 )
 
+// DeviceState models a gateway's progression through a single firmware campaign.
+// Waiting states (NOTIFIED, DOWNLOAD_SENT, ACCEPTED) carry a StateDeadline and
+// count toward maxConcurrent; terminal states free their concurrency slot.
 type DeviceState string
 
 const (
@@ -46,6 +52,8 @@ type Campaign struct {
 	UpdatedAt               time.Time      `json:"updatedAt"`
 }
 
+// DeviceSeed is the minimal inventory snapshot fetched from the simulator when
+// a campaign is created; polling inventory later is intentionally avoided.
 type DeviceSeed struct {
 	DeviceID        string
 	FirmwareVersion string
@@ -62,15 +70,17 @@ type CampaignDevice struct {
 	DownloadSendRetries      int
 	BusyRetries              int
 	StateDeadline            *time.Time
-	NextEligibleAt           time.Time
+	NextEligibleAt           time.Time // Backoff gate for REJECTED(BUSY) retries
 	FaultCode                *int
 	LastReason               string
-	TransferCompleteReceived bool
-	DownloadStartTime        *float64
+	TransferCompleteReceived bool     // Tracks late TC arrival even if resolved earlier via BOOT
+	DownloadStartTime        *float64 // Unix epoch seconds (float) reported by device simulator
 	DownloadCompleteTime     *float64
 	UpdatedAt                time.Time
 }
 
+// CampaignStats aggregates per-state counts for GET /campaigns/{id} and
+// circuit-breaker evaluation. FailureRate is (FAILED + TIMED_OUT) / Terminal * 100.
 type CampaignStats struct {
 	Counts        map[DeviceState]int `json:"counts"`
 	Total         int                 `json:"total"`
